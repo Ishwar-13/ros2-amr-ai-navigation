@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AMR AI Command Center</title>
+    <!-- Google Fonts: Inter & Outfit -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@500;700;800&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+    <!-- Main Style Sheet -->
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="dashboard-container">
+        <!-- Top Navigation Header -->
+        <header class="header">
+            <div class="brand">
+                <div class="logo-pulse"></div>
+                <svg class="logo-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                    <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
+                    <line x1="8" y1="21" x2="16" y2="21"></line>
+                    <line x1="12" y1="17" x2="12" y2="21"></line>
+                </svg>
+                <h1>AMR<span>.NEXUS</span></h1>
+            </div>
+            
+            <div class="connection-hud">
+                <div class="connection-status">
+                    <span id="status-dot" class="status-dot disconnected"></span>
+                    <span id="status-text" class="status-text">DISCONNECTED</span>
+                </div>
+                <button id="open-settings-btn" class="btn btn-secondary-icon" title="Configure Bridge Endpoints">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:16px;">
+                        <circle cx="12" cy="12" r="3"></circle>
+                        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+                    </svg>
+                </button>
+                <button id="estop-btn" class="btn btn-estop">E-STOP</button>
+            </div>
+        </header>
+
+        <!-- Main Body Layout -->
+        <div class="main-layout">
+            <!-- Left Panel: Diagnostics & Quick Points -->
+            <aside class="panel left-panel">
+                <div class="panel-section">
+                    <h2>ROBOT DIAGNOSTICS</h2>
+                    <div class="diagnostics-grid">
+                        <div class="diag-card">
+                            <label>BATTERY STATUS</label>
+                            <div class="battery-meter-container">
+                                <div class="battery-meter-bar">
+                                    <div id="battery-fill" class="battery-fill" style="width: 100%;"></div>
+                                </div>
+                                <span id="battery-txt" class="diag-value">100%</span>
+                            </div>
+                        </div>
+                        <div class="diag-card">
+                            <label>LINEAR SPEED</label>
+                            <span id="speed-txt" class="diag-value">0.00 m/s</span>
+                        </div>
+                        <div class="diag-card">
+                            <label>HEADING YAW</label>
+                            <span id="heading-txt" class="diag-value">0.0°</span>
+                        </div>
+                        <div class="diag-card">
+                            <label>REMAINING DISTANCE</label>
+                            <span id="dist-txt" class="diag-value">0.00 m</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="panel-section">
+                    <h2>WAYPOINTS</h2>
+                    <p class="section-desc">Click to dispatch the AMR instantly:</p>
+                    <div class="waypoints-list">
+                        <button class="waypoint-btn" data-loc="charging dock">🔋 Charging Dock</button>
+                        <button class="waypoint-btn" data-loc="loading dock">📦 Loading Dock</button>
+                        <button class="waypoint-btn" data-loc="shipping area">🚢 Shipping Area</button>
+                        <button class="waypoint-btn" data-loc="assembly line">⚙️ Assembly Line</button>
+                        <button class="waypoint-btn" data-loc="storage zone">🏢 Storage Zone</button>
+                    </div>
+                </div>
+            </aside>
+
+            <!-- Center Panel: Live SLAM Map Grid -->
+            <section class="panel center-panel map-panel">
+                <div class="panel-header-with-actions">
+                    <h2>LIVE SLAM MAP VIEW</h2>
+                    <div class="map-controls">
+                        <button id="zoom-in-btn" class="icon-btn-small" title="Zoom In">+</button>
+                        <button id="zoom-out-btn" class="icon-btn-small" title="Zoom Out">-</button>
+                        <button id="reset-view-btn" class="icon-btn-small" title="Center Robot">⌖</button>
+                    </div>
+                </div>
+                
+                <div class="map-canvas-container">
+                    <canvas id="map-canvas"></canvas>
+                    <div id="offline-map-overlay" class="map-overlay">
+                        <p>No map data received. Verify ROS 2 SLAM Toolbox or Bridge execution.</p>
+                    </div>
+                </div>
+
+                <div class="terminal-container">
+                    <h3>SYSTEM OUTPUT LOGS</h3>
+                    <div id="terminal-output" class="terminal-output">
+                        <!-- Log data streams here -->
+                    </div>
+                </div>
+            </section>
+
+            <!-- Right Panel: AI Planner Console -->
+            <aside class="panel right-panel">
+                <div class="panel-section">
+                    <h2>AI MISSION DISPATCHER</h2>
+                    <p class="section-desc">Type instructions in plain English to generate a multi-step task list:</p>
+                    <form id="dispatcher-form" class="dispatcher-form">
+                        <textarea id="dispatcher-input" placeholder="e.g. Go to the loading dock, wait 10 seconds, then carry items to shipping area." required></textarea>
+                        <button type="submit" id="dispatch-submit-btn" class="btn btn-primary btn-block">DISPATCH MISSION</button>
+                    </form>
+                </div>
+
+                <div class="panel-section flex-grow-1">
+                    <h2>ACTIVE PLAN</h2>
+                    <div id="plan-list" class="plan-list">
+                        <div class="empty-plan-placeholder">No active mission. Wait for dispatch...</div>
+                    </div>
+                </div>
+            </aside>
+        </div>
+
+        <!-- Connection Settings Modal -->
+        <div id="settings-modal" class="modal-overlay hidden">
+            <div class="modal-card">
+                <div class="modal-header">
+                    <h2>BRIDGE CONNECTION SETTINGS</h2>
+                    <button id="close-settings-btn" class="icon-btn-close">×</button>
+                </div>
+                <div class="modal-body">
+                    <div class="input-group">
+                        <label for="bridge-host-input">HTTP Bridge Endpoint</label>
+                        <input type="text" id="bridge-host-input" value="http://localhost:8080">
+                        <small>Default API server running on the Raspberry Pi.</small>
+                    </div>
+                    <div class="input-group">
+                        <label for="bridge-ws-input">WebSocket Telemetry Endpoint</label>
+                        <input type="text" id="bridge-ws-input" value="ws://localhost:8081">
+                        <small>Handles real-time SLAM maps and position updates.</small>
+                    </div>
+                    <button id="save-settings-btn" class="btn btn-primary btn-block">APPLY SETTINGS</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Script Entry Point -->
+    <script src="app.js"></script>
+</body>
+</html>
