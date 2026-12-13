@@ -54,8 +54,10 @@ class SystemState:
         self.logs = []
         self.map_data = None
         self.websocket_clients = set()
+        self.ws_loop = None
         self.ollama_host = "http://localhost:11434"
         self.is_navigating = False
+        self.use_mock = True
 
 state = SystemState()
 
@@ -306,7 +308,7 @@ def query_llm_for_plan(prompt):
         # Set dynamic model based on what is active on Pi
         response = requests.post(url, json=payload, timeout=20.0)
         if response.status_code != 200:
-            raise Error("API returned non-200 status code")
+            raise RuntimeError(f"Ollama API returned HTTP {response.status_code}")
             
         res_data = response.json()
         raw_text = res_data.get("response", "").strip()
@@ -352,7 +354,7 @@ def execution_worker_thread(plan):
             
             add_log(f"Step {idx+1}/{len(state.active_plan)}: Navigating to {loc_name} ({target_x}, {target_y})")
             
-            if not HAS_ROS2 or args.mock:
+            if state.use_mock:
                 success = mock_amr.simulate_navigation(target_x, target_y)
             else:
                 success = ros_node.send_navigation_goal(target_x, target_y, 0.0)
@@ -372,9 +374,32 @@ def execution_worker_thread(plan):
                 
     add_log("Plan execution fully completed.")
     state.active_plan = []
+    state.status = "Idle"
+    state.speed = 0.0
+    broadcast_message({
+        "type": "telemetry",
+        "data": {
+            "pose": state.pose,
+            "battery": round(state.battery, 1),
+            "status": state.status,
+            "distance_remaining": 0.0,
+            "speed": 0.0
+        }
+    })
+
+
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+class ReusableThreadingTCPServer(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+
 
 # HTTP Server for serving index.html and handling POST prompts
 class APIRequestHandler(http.server.SimpleHTTPRequestHandler):
+    def __init__(self, *req_args, **req_kwargs):
+        super().__init__(*req_args, directory=SCRIPT_DIR, **req_kwargs)
+
     def end_headers(self):
         # Add CORS headers
         self.send_header('Access-Control-Allow-Origin', '*')
@@ -388,49 +413,54 @@ class APIRequestHandler(http.server.SimpleHTTPRequestHandler):
 
     def do_POST(self):
         if self.path == "/api/prompt":
-            content_length = int(self.headers['Content-Length'])
-            post_data = self.rfile.read(content_length)
+            content_length = int(self.headers.get('Content-Length', 0))
+            post_data = self.rfile.read(content_length) if content_length > 0 else b"{}"
             req_json = json.loads(post_data.decode('utf-8'))
-            
+
             user_prompt = req_json.get("prompt", "")
-            
+
             # Start LLM parser and executor in a background thread
             llm_plan = query_llm_for_plan(user_prompt)
-            
-            threading.Thread(target=execution_worker_thread, args=(llm_plan,)).start()
-            
+
+            threading.Thread(target=execution_worker_thread, args=(llm_plan,), daemon=True).start()
+
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
             self.end_headers()
             self.wfile.write(json.dumps({"status": "success", "plan": llm_plan}).encode('utf-8'))
-            
+
         elif self.path == "/api/estop":
             # Instantly abort any active navigation
             state.is_navigating = False
             state.active_plan = []
             add_log("!!! EMERGENCY STOP ACTIVE. ALL MOTORS ABORTED !!!")
-            
+
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
             self.end_headers()
             self.wfile.write(json.dumps({"status": "estopped"}).encode('utf-8'))
 
-# WebSocket server broadcaster
-async def websocket_handler(websocket, path):
+        else:
+            self.send_response(404)
+            self.send_header('Content-Type', 'application/json')
+            self.end_headers()
+            self.wfile.write(json.dumps({"error": "Not found"}).encode('utf-8'))
+
+
+# WebSocket server broadcaster (compatible with websockets >= 13 and legacy versions)
+async def websocket_handler(websocket, path=None):
     state.websocket_clients.add(websocket)
     add_log(f"Web client dashboard connected. Active screens: {len(state.websocket_clients)}")
-    
-    # Send initial SLAM map and logs on connect
+
+    # Send initial SLAM map and telemetry on connect
     try:
-        # Send map first
-        active_map = state.map_data if (state.map_data or not args.mock) else mock_amr.get_map_json()
+        active_map = state.map_data if (state.map_data or not state.use_mock) else mock_amr.get_map_json()
         if active_map:
             await websocket.send(json.dumps({
                 "type": "map",
                 "data": active_map
             }))
-            
-        # Send telemetry
+
         await websocket.send(json.dumps({
             "type": "telemetry",
             "data": {
@@ -441,51 +471,61 @@ async def websocket_handler(websocket, path):
                 "speed": state.speed
             }
         }))
-        
+
         # Keep client alive and listen
         async for message in websocket:
             data = json.loads(message)
             if data.get("type") == "ping":
                 await websocket.send(json.dumps({"type": "pong"}))
-                
+
     except websockets.exceptions.ConnectionClosed:
         pass
     finally:
-        state.websocket_clients.remove(websocket)
+        state.websocket_clients.discard(websocket)
         print(f"Web client disconnected. Active screens: {len(state.websocket_clients)}")
 
-# Helper to broadcast maps/logs/telemetry to all connected browser tabs
+
+# Helper to broadcast maps/logs/telemetry safely across threads via ws_loop
 def broadcast_message(msg_dict):
-    if not state.websocket_clients:
+    if not state.websocket_clients or state.ws_loop is None or state.ws_loop.is_closed():
         return
-        
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    
+
+    message = json.dumps(msg_dict)
+
     async def send_all():
-        message = json.dumps(msg_dict)
-        # Gather all sends
-        await asyncio.gather(*[client.send(message) for client in state.websocket_clients if client.open])
-        
+        dead = []
+        for client in list(state.websocket_clients):
+            try:
+                await client.send(message)
+            except Exception:
+                dead.append(client)
+        for client in dead:
+            state.websocket_clients.discard(client)
+
     try:
-        loop.run_until_complete(send_all())
-    except Exception as e:
+        asyncio.run_coroutine_threadsafe(send_all(), state.ws_loop)
+    except Exception:
         pass
-    finally:
-        loop.close()
+
 
 # WebSocket Server thread launcher
 def start_websocket_server(port):
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
-    start_server = websockets.serve(websocket_handler, "0.0.0.0", port)
-    loop.run_until_complete(start_server)
-    loop.run_forever()
+    state.ws_loop = loop
+
+    async def serve_forever():
+        async with websockets.serve(websocket_handler, "0.0.0.0", port):
+            await asyncio.Future()
+
+    loop.run_until_complete(serve_forever())
+
 
 # ROS2 Spin thread
 def ros2_spin_thread():
-    if HAS_ROS2 and not args.mock:
+    if HAS_ROS2 and not state.use_mock:
         rclpy.spin(ros_node)
+
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description="AI ROS2 AMR WebSocket Bridge")
@@ -496,10 +536,11 @@ if __name__ == '__main__':
     args = parser.parse_args()
 
     state.ollama_host = args.ollama
-    
+    state.use_mock = (not HAS_ROS2) or args.mock
+
     # Initialize ROS2
     ros_node = None
-    if HAS_ROS2 and not args.mock:
+    if not state.use_mock:
         rclpy.init(args=None)
         ros_node = ROS2BridgeNode()
         threading.Thread(target=ros2_spin_thread, daemon=True).start()
@@ -512,14 +553,13 @@ if __name__ == '__main__':
 
     # Start HTTP API Server
     print(f"HTTP Control API and static server starting on http://localhost:{args.port}")
-    handler = APIRequestHandler
-    httpd = socketserver.TCPServer(("0.0.0.0", args.port), handler)
-    
+    httpd = ReusableThreadingTCPServer(("0.0.0.0", args.port), APIRequestHandler)
+
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
         print("\nShutting down servers...")
-        if HAS_ROS2 and not args.mock:
+        if not state.use_mock:
             rclpy.shutdown()
         httpd.server_close()
         sys.exit(0)

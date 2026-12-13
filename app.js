@@ -328,8 +328,8 @@ function setupEventListeners() {
 
     // Quick Waypoint Clicking
     document.querySelectorAll('.waypoint-btn').forEach(btn => {
-        btn.addEventListener('click', (e) => {
-            const loc = e.target.dataset.loc;
+        btn.addEventListener('click', () => {
+            const loc = btn.dataset.loc;
             dispatchDirectWaypoint(loc);
         });
     });
